@@ -8,6 +8,8 @@ name: Publish
 #   Cadense-Setup-<version>.exe.blockmap
 #   Cadense-Setup-<version>.exe.part-aa, .part-ab, ...   the installer in pieces (GitHub refuses files over 100 MB)
 #   notes.md                         optional release notes
+#   Cadense-<version>-mac-arm64.zip.part-aa, ...  optional: the Mac app, zipped, in pieces
+#   mac.sha256                       the Mac zip's SHA-256 (needed with it)
 # The branch is deleted once the release is live, so this repo stays small.
 on:
   push:
@@ -51,6 +53,16 @@ jobs:
           grep -q "size: $(stat -c%s "$EXE")\$" latest.yml || fail "The installer's size does not match latest.yml"
           [ -s "$EXE.blockmap" ] || fail "$EXE.blockmap is missing"
 
+          files=("$EXE" "$EXE.blockmap" latest.yml)
+          # The Mac app (optional): Macs download it and swap it in themselves, so check it arrived whole.
+          MAC="Cadense-$VERSION-mac-arm64.zip"
+          if compgen -G "$MAC.part-*" >/dev/null; then
+            cat "$MAC".part-* > "$MAC"
+            [ -s mac.sha256 ] || fail "mac.sha256 is missing"
+            [ "$(sha256sum "$MAC" | cut -d' ' -f1)" = "$(tr -d '[:space:]' < mac.sha256)" ] || fail "The Mac zip's checksum does not match mac.sha256"
+            files+=("$MAC")
+          fi
+
           # Never replace a version that is out (apps may have installed it), and only ever go up.
           tags=$(gh api "repos/$REPO/releases?per_page=100" --jq '.[].tag_name')
           if echo "$tags" | grep -qx "v$VERSION"; then fail "v$VERSION already exists"; fi
@@ -61,10 +73,10 @@ jobs:
 
           [ -s notes.md ] || echo "Cadense $VERSION." > notes.md
           # A draft first, made live only once every file is on it, so apps never see half a release.
-          gh release create "v$VERSION" "$EXE" "$EXE.blockmap" latest.yml --repo "$REPO" --target main \
+          gh release create "v$VERSION" "${files[@]}" --repo "$REPO" --target main \
             --title "$VERSION" --notes-file notes.md --draft
           gh release view "v$VERSION" --repo "$REPO" --json assets --jq '.assets[] | "\(.name)  \(.size)"' | tee assets.txt
-          for f in "$EXE" "$EXE.blockmap" latest.yml; do
+          for f in "${files[@]}"; do
             grep -q "^$f  " assets.txt || fail "$f did not upload"
           done
           gh release edit "v$VERSION" --repo "$REPO" --draft=false --latest
