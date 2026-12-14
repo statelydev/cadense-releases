@@ -64,7 +64,8 @@ jobs:
           fi
 
           # Never replace a version that is out (apps may have installed it), and only ever go up.
-          tags=$(gh api "repos/$REPO/releases?per_page=100" --jq '.[].tag_name')
+          # Only app versions (v<x.y.z>); AI model releases (models-...) are not versions.
+          tags=$(gh api "repos/$REPO/releases?per_page=100" --jq '.[].tag_name' | grep '^v[0-9]' || true)
           if echo "$tags" | grep -qx "v$VERSION"; then fail "v$VERSION already exists"; fi
           newest=$(echo "$tags" | sed 's/^v//' | sort -V | tail -1)
           if [ -n "$newest" ] && [ "$(printf '%s\n%s\n' "$newest" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
