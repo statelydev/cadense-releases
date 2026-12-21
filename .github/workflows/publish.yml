@@ -10,6 +10,8 @@ name: Publish
 #   notes.md                         optional release notes
 #   Cadense-<version>-mac-arm64.zip.part-aa, ...  optional: the Mac app, zipped, in pieces
 #   mac.sha256                       the Mac zip's SHA-256 (needed with it)
+#   Cadense-<version>-mac-arm64.files.json        optional: every file in the Mac app with its SHA-256
+#   Cadense-<version>-mac-arm64-patch.zip.part-*  optional: only the files changed lately (small Mac updates)
 # The branch is deleted once the release is live, so this repo stays small.
 on:
   push:
@@ -61,6 +63,18 @@ jobs:
             [ -s mac.sha256 ] || fail "mac.sha256 is missing"
             [ "$(sha256sum "$MAC" | cut -d' ' -f1)" = "$(tr -d '[:space:]' < mac.sha256)" ] || fail "The Mac zip's checksum does not match mac.sha256"
             files+=("$MAC")
+            # Small Mac updates: the patch must match what the file list says it is, or Macs would refuse it.
+            LIST="Cadense-$VERSION-mac-arm64.files.json"
+            PATCH="Cadense-$VERSION-mac-arm64-patch.zip"
+            if [ -s "$LIST" ]; then
+              jq -e --arg v "$VERSION" '.version == $v' "$LIST" >/dev/null || fail "$LIST is not for $VERSION"
+              files+=("$LIST")
+              if compgen -G "$PATCH.part-*" >/dev/null; then
+                cat "$PATCH".part-* > "$PATCH"
+                [ "$(sha256sum "$PATCH" | cut -d' ' -f1)" = "$(jq -r '.patch.sha256' "$LIST")" ] || fail "$PATCH does not match $LIST"
+                files+=("$PATCH")
+              fi
+            fi
           fi
 
           # Never replace a version that is out (apps may have installed it), and only ever go up.
@@ -83,8 +97,14 @@ jobs:
           gh release edit "v$VERSION" --repo "$REPO" --draft=false --latest
           echo "Published https://github.com/$REPO/releases/tag/v$VERSION"
 
-      - name: Remove the incoming branch
+      - name: Remove the incoming branch and staging leftovers
         if: success()
         env:
           BRANCH: ${{ github.ref_name }}
-        run: git push origin --delete "$BRANCH" || echo "::warning::Could not delete $BRANCH, delete it by hand"
+        run: |
+          git push origin --delete "$BRANCH" || echo "::warning::Could not delete $BRANCH, delete it by hand"
+          # Big releases went up through staging/v<version>-<time> branches, which the release script can't delete.
+          # Each holds a whole release (~0.5-2 GB), so clear every one of them here.
+          for b in $(git ls-remote --heads origin 'staging/*' | sed 's#.*refs/heads/##'); do
+            git push origin --delete "$b" || echo "::warning::Could not delete $b"
+          done
